@@ -1,0 +1,1002 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>表格文件解析器 | 现代数据查看器</title>
+  <!-- 引入外部资源 -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+  
+  <!-- Tailwind 配置 -->
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: '#165DFF',
+            secondary: '#4080FF',
+            neutral: {
+              100: '#F5F7FA',
+              200: '#E5E6EB',
+              300: '#C9CDD4',
+              400: '#86909C',
+              500: '#4E5969',
+              600: '#272E3B',
+              700: '#1D2129',
+            },
+            selection: '#E6F7FF', // 选中状态颜色
+          },
+          fontFamily: {
+            inter: ['Inter', 'system-ui', 'sans-serif'],
+          },
+          boxShadow: {
+            'modern': '0 4px 20px rgba(0, 0, 0, 0.08)',
+            'hover': '0 8px 30px rgba(0, 0, 0, 0.12)',
+          }
+        },
+      }
+    }
+  </script>
+  
+  <!-- 自定义样式 -->
+  <style type="text/tailwindcss">
+    @layer utilities {
+      .content-auto {
+        content-visibility: auto;
+      }
+      .transition-all-300 {
+        transition: all 0.3s ease;
+      }
+      .file-drop-active {
+        @apply border-primary bg-primary/5;
+      }
+      .table-header-sticky {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      .cell-selected {
+        @apply bg-selection border-primary/30;
+      }
+      .row-selected {
+        @apply bg-selection/50;
+      }
+      .col-selected {
+        @apply bg-selection/50;
+      }
+    }
+    
+    /* 基础样式 */
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      scroll-behavior: smooth;
+    }
+    
+    /* 自定义滚动条 */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    
+    ::-webkit-scrollbar-track {
+      background: #f1f1f1;
+      border-radius: 4px;
+    }
+    
+    ::-webkit-scrollbar-thumb {
+      background: #c1c1c1;
+      border-radius: 4px;
+    }
+    
+    ::-webkit-scrollbar-thumb:hover {
+      background: #a1a1a1;
+    }
+    
+    /* 动画效果 */
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    
+    .fade-in {
+      animation: fadeIn 0.4s ease forwards;
+    }
+    
+    .delay-100 { animation-delay: 0.1s; }
+    .delay-200 { animation-delay: 0.2s; }
+    
+    /* 表格单元格样式优化 */
+    .table-cell {
+      white-space: pre-wrap; /* 保留换行 */
+      word-break: break-all; /* 超长文本换行 */
+    }
+    
+    /* 复制提示样式 */
+    .copy-toast {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      background: #165DFF;
+      color: white;
+      padding: 8px 16px;
+      border-radius: 4px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+      z-index: 9999;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+    
+    .copy-toast.show {
+      opacity: 1;
+    }
+  </style>
+</head>
+
+<body class="bg-neutral-100 min-h-screen">
+  <!-- 顶部导航 -->
+  <header class="bg-white shadow-modern sticky top-0 z-50">
+    <div class="container mx-auto px-4 py-4 flex justify-between items-center">
+      <div class="flex items-center gap-2">
+        <i class="fa fa-table text-primary text-2xl"></i>
+        <h1 class="text-xl font-semibold text-neutral-700">Excel在线编辑器</h1>
+      </div>
+      <div class="text-sm text-neutral-500">
+        支持 CSV, XLS, XLSX 格式 | 文本格式显示 | 行列复制 | 编辑修改
+      </div>
+    </div>
+  </header>
+
+  <main class="container mx-auto px-4 py-8">
+    <!-- 文件上传区域 -->
+    <section class="mb-8 fade-in">
+      <div id="fileDropArea" class="border-2 border-dashed border-neutral-300 rounded-lg p-4 text-center transition-all-300 hover:border-primary/50 bg-white shadow-modern">
+        <div class="flex flex-col items-center justify-center gap-2">
+          <i class="fa fa-cloud-upload text-3xl text-neutral-400"></i>
+          <h2 class="text-base font-medium text-neutral-600">拖放文件到此处或点击上传</h2>
+          <p class="text-sm text-neutral-500 mb-2">支持最大20MB的表格文件</p>
+          <label for="fileInput" class="px-4 py-2 bg-primary text-white rounded-lg cursor-pointer transition-all-300 hover:bg-primary/90 hover:shadow-hover">
+            <i class="fa fa-file-o mr-2"></i>选择文件
+          </label>
+          <input type="file" id="fileInput" accept=".csv,.xls,.xlsx" class="hidden">
+        </div>
+      </div>
+    </section>
+
+    <!-- 解析结果区域 -->
+    <section id="resultArea" class="hidden fade-in delay-100">
+      <div class="bg-white rounded-lg shadow-modern overflow-hidden">
+        <!-- 结果头部信息 -->
+        <div class="p-4 border-b border-neutral-200 flex justify-between items-center">
+          <div>
+            <h2 class="font-medium text-neutral-700" id="fileNameDisplay">-</h2>
+            <p class="text-sm text-neutral-500" id="fileInfoDisplay">-</p>
+          </div>
+          <div class="flex gap-2">
+            <button id="copySelectedBtn" class="px-4 py-2 bg-primary/90 text-white rounded-lg text-sm transition-all-300 hover:bg-primary disabled:bg-neutral-300 disabled:cursor-not-allowed">
+              <i class="fa fa-copy mr-1"></i>复制选中内容
+            </button>
+            <button id="addRowBtn" class="px-4 py-2 bg-green-500 text-white rounded-lg text-sm transition-all-300 hover:bg-green-600">
+              <i class="fa fa-plus mr-1"></i>增加行
+            </button>
+            <button id="deleteRowBtn" class="px-4 py-2 bg-neutral-300 text-neutral-600 rounded-lg text-sm transition-all-300 hover:bg-neutral-400 disabled:bg-neutral-300 disabled:cursor-not-allowed">
+              <i class="fa fa-trash mr-1"></i>删除选中行
+            </button>
+            <button id="deleteColBtn" class="px-4 py-2 bg-neutral-300 text-neutral-600 rounded-lg text-sm transition-all-300 hover:bg-neutral-400 disabled:bg-neutral-300 disabled:cursor-not-allowed">
+              <i class="fa fa-trash mr-1"></i>删除选中列
+            </button>
+            <button id="downloadBtn" class="px-4 py-2 bg-secondary text-white rounded-lg text-sm transition-all-300 hover:bg-secondary/90">
+              <i class="fa fa-download mr-1"></i>导出CSV
+            </button>
+            <button id="clearBtn" class="px-4 py-2 bg-neutral-200 text-neutral-700 rounded-lg text-sm transition-all-300 hover:bg-neutral-300">
+              <i class="fa fa-refresh mr-1"></i>清空
+            </button>
+          </div>
+        </div>
+
+        <!-- 表格容器 (可滚动) -->
+        <div class="overflow-x-auto max-h-[70vh] overflow-y-auto relative">
+          <table id="resultTable" class="min-w-full divide-y divide-neutral-200">
+            <thead class="bg-neutral-100 table-header-sticky">
+              <tr id="tableHeader">
+                <!-- 表头会动态生成 -->
+              </tr>
+            </thead>
+            <tbody id="tableBody" class="divide-y divide-neutral-200">
+              <!-- 表格内容会动态生成 -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 空数据提示 -->
+    <div id="emptyState" class="hidden fade-in delay-200 flex flex-col items-center justify-center py-16 text-center">
+      <div class="bg-white rounded-lg shadow-modern p-8 w-full max-w-md mx-auto">
+        <i class="fa fa-file-text-o text-5xl text-neutral-300 mb-4"></i>
+        <h3 class="text-lg font-medium text-neutral-600 mb-2">暂无数据</h3>
+        <p class="text-neutral-500 text-sm">请上传表格文件查看解析结果</p>
+      </div>
+    </div>
+  </main>
+
+  <!-- 加载中提示 -->
+  <div id="loadingOverlay" class="fixed inset-0 bg-black/20 flex items-center justify-center z-50 hidden">
+    <div class="bg-white rounded-lg p-6 flex flex-col items-center gap-3 shadow-lg">
+      <div class="fa fa-spinner fa-spin text-3xl text-primary"></div>
+      <p class="text-neutral-700">正在解析文件，请稍候...</p>
+    </div>
+  </div>
+
+  <!-- 复制成功提示 -->
+  <div id="copyToast" class="copy-toast">
+    复制成功！
+  </div>
+  
+  <!-- 返回顶部按钮 -->
+  <div id="backToTopBtn" onclick="document.querySelector('#resultTable').parentElement.scrollTop = 0;" class="fixed bottom-6 right-6 bg-primary text-white rounded-full shadow-lg transition-all-300 hover:bg-primary/90 hover:shadow-xl opacity-0 invisible z-50 select-none cursor-pointer" style="width: 48px; height: 48px; line-height: 48px; text-align: center; font-size: 18px;">▲</div>
+
+  <!-- 页脚 -->
+  <footer class="mt-auto py-6 text-center text-sm text-neutral-500 border-t border-neutral-200">
+    <div class="container mx-auto px-4">
+      <p>© 2025 Excel在线编辑器 | 安全上传，本地解析，数据不会上传至服务器</p>
+    </div>
+  </footer>
+</body>
+
+<script>
+  // DOM 元素
+  const fileDropArea = document.getElementById('fileDropArea');
+  const fileInput = document.getElementById('fileInput');
+  const resultArea = document.getElementById('resultArea');
+  const tableHeader = document.getElementById('tableHeader');
+  const tableBody = document.getElementById('tableBody');
+  const fileNameDisplay = document.getElementById('fileNameDisplay');
+  const fileInfoDisplay = document.getElementById('fileInfoDisplay');
+  const loadingOverlay = document.getElementById('loadingOverlay');
+  const emptyState = document.getElementById('emptyState');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const copySelectedBtn = document.getElementById('copySelectedBtn');
+  const addRowBtn = document.getElementById('addRowBtn');
+  const deleteRowBtn = document.getElementById('deleteRowBtn');
+  const deleteColBtn = document.getElementById('deleteColBtn');
+  const backToTopBtn = document.getElementById('backToTopBtn');
+  const copyToast = document.getElementById('copyToast');
+  
+  // 全局变量
+  let parsedData = null;
+  let originalFileName = '';
+  let selectedCells = new Set(); // 存储选中的单元格
+  let selectedRows = new Set();   // 存储选中的行
+  let selectedCols = new Set();   // 存储选中的列
+
+  // 初始化 - 显示空状态
+  document.addEventListener('DOMContentLoaded', () => {
+    showEmptyState();
+    // 禁用复制按钮
+    copySelectedBtn.disabled = true;
+  });
+
+  // 拖放事件处理
+  ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+    fileDropArea.addEventListener(eventName, preventDefaults, false);
+  });
+
+  function preventDefaults(e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  ['dragenter', 'dragover'].forEach(eventName => {
+    fileDropArea.addEventListener(eventName, highlight, false);
+  });
+
+  ['dragleave', 'drop'].forEach(eventName => {
+    fileDropArea.addEventListener(eventName, unhighlight, false);
+  });
+
+  function highlight() {
+    fileDropArea.classList.add('file-drop-active');
+  }
+
+  function unhighlight() {
+    fileDropArea.classList.remove('file-drop-active');
+  }
+
+  fileDropArea.addEventListener('drop', handleDrop, false);
+
+  function handleDrop(e) {
+    const dt = e.dataTransfer;
+    const files = dt.files;
+    
+    if (files.length) {
+      handleFiles(files[0]);
+    }
+  }
+
+  // 文件选择事件
+  fileInput.addEventListener('change', (e) => {
+    if (e.target.files.length) {
+      handleFiles(e.target.files[0]);
+    }
+  });
+
+  // 处理文件解析 - 核心修复
+  function handleFiles(file) {
+    if (!file) return;
+    
+    // 验证文件类型
+    const fileExt = file.name.split('.').pop().toLowerCase();
+    const allowedExts = ['csv', 'xls', 'xlsx'];
+    if (!allowedExts.includes(fileExt)) {
+      alert('不支持的文件格式！请上传 CSV、XLS 或 XLSX 文件');
+      return;
+    }
+    
+    originalFileName = file.name;
+    showLoading();
+    
+    // 读取文件 - 修复CSV和Excel文件读取逻辑
+    const reader = new FileReader();
+    
+    reader.onload = function(e) {
+      try {
+        let workbook;
+        let dataArray;
+        
+        // 根据文件类型正确解析
+        if (fileExt === 'csv') {
+          // CSV文件处理
+          const text = e.target.result;
+          // 简单的CSV解析（也可以用XLSX库解析）
+          const lines = text.split('\n').filter(line => line.trim());
+          dataArray = lines.map(line => {
+            // 处理带引号的CSV字段
+            const regex = /(".*?"|[^",]+)(?=\s*,|\s*$)/g;
+            const matches = line.match(regex) || [];
+            return matches.map(match => {
+              // 去除引号并保持文本格式
+              const value = match.startsWith('"') && match.endsWith('"') 
+                ? match.slice(1, -1).replace(/""/g, '"') 
+                : match.trim();
+              return value; // 确保返回字符串
+            });
+          });
+        } else {
+          // Excel文件处理 - 关键：禁用数值格式化，保持文本格式
+          const data = new Uint8Array(e.target.result);
+          workbook = XLSX.read(data, { 
+            type: 'array',
+            cellText: true,  // 强制以文本形式读取单元格
+            cellNF: false    // 禁用数字格式化（避免科学计数法）
+          });
+          const firstSheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheetName];
+          // 转换为数组格式 - 确保以文本形式返回
+          dataArray = XLSX.utils.sheet_to_json(worksheet, { 
+            header: 1, 
+            raw: false,     // 禁用原始值，使用格式化后的文本
+            defval: ''      // 空值默认返回空字符串
+          });
+        }
+        
+        // 清理空数据并确保所有值都是文本格式
+        parsedData = dataArray.filter(row => {
+          // 过滤全空的行
+          return row.some(cell => cell !== undefined && cell !== null && cell !== '');
+        }).map(row => {
+          // 将每行的所有值转换为文本格式，避免科学计数法
+          return row.map(cell => {
+            if (cell === undefined || cell === null) return '';
+            // 处理数字转文本（关键：避免科学计数法）
+            if (typeof cell === 'number') {
+              // 对于大数字，直接转为字符串
+              return cell.toString();
+            }
+            // 对于日期或其他类型，直接转为字符串
+            return String(cell);
+          });
+        });
+        
+        console.log('解析后的数据（文本格式）：', parsedData); // 调试用
+        
+        // 显示结果
+        displayResults(parsedData, file);
+        
+      } catch (error) {
+        console.error('解析错误：', error);
+        alert(`文件解析失败: ${error.message}\n请检查文件格式是否正确`);
+        showEmptyState();
+      } finally {
+        hideLoading();
+      }
+    };
+    
+    reader.onerror = function() {
+      hideLoading();
+      alert('文件读取失败，请尝试其他文件或检查文件是否损坏');
+      showEmptyState();
+    };
+    
+    // 正确的文件读取方式
+    if (fileExt === 'csv') {
+      reader.readAsText(file, 'UTF-8'); // 指定UTF-8编码
+    } else {
+      reader.readAsArrayBuffer(file);
+    }
+  }
+
+  // 显示解析结果 - 新增选择复制功能
+  function displayResults(data, file) {
+    if (!data || data.length === 0) {
+      alert('文件中未检测到有效数据');
+      showEmptyState();
+      return;
+    }
+    
+    // 重置选择状态
+    selectedCells.clear();
+    selectedRows.clear();
+    selectedCols.clear();
+    updateButtonStates();
+    
+    // 显示结果区域
+    resultArea.classList.remove('hidden');
+    emptyState.classList.add('hidden');
+    
+    // 更新文件信息
+    fileNameDisplay.textContent = `文件名: ${file.name}`;
+    fileInfoDisplay.textContent = `大小: ${formatFileSize(file.size)} | 行数: ${data.length} | 列数: ${data[0] ? data[0].length : 0}`;
+    
+    // 清空表格
+    tableHeader.innerHTML = '';
+    tableBody.innerHTML = '';
+    
+    // 创建表头 - 增加列选择功能
+    const headers = data[0] || [];
+    if (headers.length === 0 && data.length > 1) {
+      // 如果第一行是空的，自动生成列名
+      const maxCols = Math.max(...data.map(row => row.length));
+      headers.length = maxCols;
+      headers.fill('').forEach((_, i) => headers[i] = `列 ${i + 1}`);
+    }
+    
+    // 添加序号表头
+    const indexTh = document.createElement('th');
+    indexTh.className = 'px-4 py-3 text-left text-xs font-medium text-neutral-500 uppercase tracking-wider bg-neutral-100 transition-all-300 w-12';
+    indexTh.textContent = '序号';
+    tableHeader.appendChild(indexTh);
+    
+    // 渲染表头（带列选择）
+    headers.forEach((header, colIndex) => {
+      const th = document.createElement('th');
+      th.className = 'px-6 py-3 text-left text-xs font-medium text-neutral-500 uppercase tracking-wider bg-neutral-100 transition-all-300';
+      th.dataset.col = colIndex;
+      th.textContent = header || `列 ${colIndex + 1}`;
+      
+      // 列选择事件
+      th.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleColumnSelection(colIndex);
+      });
+      
+      tableHeader.appendChild(th);
+    });
+    
+    // 渲染表格内容 - 修复数据渲染+行/单元格选择
+    const dataRows = data.length > 1 ? data.slice(1) : [];
+    
+    // 双击编辑单元格函数
+    function enableCellEditing(td) {
+      const originalValue = td.textContent;
+      const rowIndex = parseInt(td.dataset.row);
+      const colIndex = parseInt(td.dataset.col);
+      
+      // 创建输入框
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.value = originalValue;
+      input.className = 'w-full px-2 py-1 border border-primary rounded focus:outline-none focus:ring-2 focus:ring-primary/30 bg-white';
+      input.style.fontSize = 'inherit';
+      input.style.fontFamily = 'inherit';
+      
+      // 替换单元格内容为输入框
+      td.innerHTML = '';
+      td.appendChild(input);
+      
+      // 聚焦输入框并选中内容
+      input.focus();
+      input.select();
+      
+      // 保存编辑函数
+      function saveEdit() {
+        const newValue = input.value;
+        td.textContent = newValue;
+        
+        // 更新原始数据
+        if (rowIndex === 0) {
+          // 只有一行数据的情况
+          if (!dataRows[rowIndex]) dataRows[rowIndex] = [];
+          dataRows[rowIndex][colIndex] = newValue;
+        } else {
+          // 多行数据的情况
+          if (!dataRows[rowIndex - 1]) dataRows[rowIndex - 1] = [];
+          dataRows[rowIndex - 1][colIndex] = newValue;
+        }
+        
+        // 更新parsedData
+        parsedData = [headers, ...dataRows];
+      }
+      
+      // 取消编辑函数
+      function cancelEdit() {
+        td.textContent = originalValue;
+      }
+      
+      // 按Enter保存，按Escape取消
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          saveEdit();
+        } else if (e.key === 'Escape') {
+          cancelEdit();
+        }
+      });
+      
+      // 点击其他地方保存
+      input.addEventListener('blur', saveEdit);
+    }
+    
+    if (dataRows.length === 0 && data.length === 1) {
+      // 只有一行数据（只有表头）
+      const tr = document.createElement('tr');
+      tr.className = 'bg-white hover:bg-neutral-100 transition-all-300';
+      tr.dataset.row = 0;
+      
+      // 行选择事件
+      tr.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleRowSelection(0);
+      });
+      
+      // 添加序号单元格
+      const indexTd = document.createElement('td');
+      indexTd.className = 'px-4 py-4 text-sm text-neutral-500 font-medium cursor-pointer transition-all-300';
+      indexTd.textContent = '1';
+      indexTd.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleRowSelection(0);
+      });
+      tr.appendChild(indexTd);
+      
+      headers.forEach((_, colIndex) => {
+        const td = document.createElement('td');
+        td.className = 'px-6 py-4 whitespace-normal table-cell text-sm text-neutral-700 transition-all-300';
+        td.dataset.row = 0;
+        td.dataset.col = colIndex;
+        td.textContent = '';
+        
+        // 单元格选择事件
+        td.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleCellSelection(0, colIndex, td);
+        });
+        
+        // 双击编辑事件
+        td.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          enableCellEditing(td);
+        });
+        
+        tr.appendChild(td);
+      });
+      tableBody.appendChild(tr);
+    } else {
+      // 渲染多行数据
+      dataRows.forEach((row, rowIndex) => {
+        const tr = document.createElement('tr');
+        const actualRowIndex = rowIndex + 1; // 加上表头行
+        tr.className = rowIndex % 2 === 0 ? 'bg-white' : 'bg-neutral-50';
+        tr.classList.add('hover:bg-neutral-100', 'transition-all-300');
+        tr.dataset.row = actualRowIndex;
+        
+        // 行选择事件
+        tr.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleRowSelection(actualRowIndex);
+        });
+        
+        // 添加序号单元格
+        const indexTd = document.createElement('td');
+        indexTd.className = 'px-4 py-4 text-sm text-neutral-500 font-medium cursor-pointer transition-all-300';
+        indexTd.textContent = String(rowIndex + 1);
+        indexTd.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleRowSelection(actualRowIndex);
+        });
+        tr.appendChild(indexTd);
+        
+        // 确保每行的列数与表头一致
+        headers.forEach((_, colIndex) => {
+          const td = document.createElement('td');
+          td.className = 'px-6 py-4 whitespace-normal table-cell text-sm text-neutral-700 transition-all-300';
+          td.dataset.row = actualRowIndex;
+          td.dataset.col = colIndex;
+          
+          // 处理空值和特殊值 - 确保纯文本显示
+          const cellValue = row[colIndex];
+          td.textContent = cellValue === undefined || cellValue === null ? '' : cellValue;
+          
+          // 单元格选择事件
+          td.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleCellSelection(actualRowIndex, colIndex, td);
+          });
+          
+          // 双击编辑事件
+          td.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            enableCellEditing(td);
+          });
+          
+          tr.appendChild(td);
+        });
+        
+        tableBody.appendChild(tr);
+      });
+    }
+    
+    // 点击空白处取消选择
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#resultTable')) {
+        clearAllSelections();
+      }
+    });
+  }
+
+  // 格式化文件大小
+  function formatFileSize(bytes) {
+    if (bytes === 0) return '0 Bytes';
+    const k = 1024;
+    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  }
+
+  // === 选择复制功能 ===
+  // 切换单元格选择
+  function toggleCellSelection(rowIndex, colIndex, cellEl) {
+    const cellKey = `${rowIndex}-${colIndex}`;
+    
+    if (selectedCells.has(cellKey)) {
+      selectedCells.delete(cellKey);
+      cellEl.classList.remove('cell-selected');
+    } else {
+      selectedCells.add(cellKey);
+      cellEl.classList.add('cell-selected');
+    }
+    
+    updateButtonStates();
+  }
+
+  // 切换行选择
+  function toggleRowSelection(rowIndex) {
+    if (selectedRows.has(rowIndex)) {
+      // 取消选择
+      selectedRows.delete(rowIndex);
+      document.querySelectorAll(`tr[data-row="${rowIndex}"]`).forEach(tr => {
+        tr.classList.remove('row-selected');
+        tr.querySelectorAll('td').forEach(td => td.classList.remove('cell-selected'));
+      });
+    } else {
+      // 选择行
+      selectedRows.add(rowIndex);
+      document.querySelectorAll(`tr[data-row="${rowIndex}"]`).forEach(tr => {
+        tr.classList.add('row-selected');
+        tr.querySelectorAll('td').forEach(td => td.classList.add('cell-selected'));
+      });
+    }
+    
+    updateButtonStates();
+  }
+
+  // 切换列选择
+  function toggleColumnSelection(colIndex) {
+    if (selectedCols.has(colIndex)) {
+      // 取消选择
+      selectedCols.delete(colIndex);
+      document.querySelectorAll(`th[data-col="${colIndex}"]`).forEach(th => {
+        th.classList.remove('col-selected');
+      });
+      document.querySelectorAll(`td[data-col="${colIndex}"]`).forEach(td => {
+        td.classList.remove('cell-selected');
+      });
+    } else {
+      // 选择列
+      selectedCols.add(colIndex);
+      document.querySelectorAll(`th[data-col="${colIndex}"]`).forEach(th => {
+        th.classList.add('col-selected');
+      });
+      document.querySelectorAll(`td[data-col="${colIndex}"]`).forEach(td => {
+        td.classList.add('cell-selected');
+      });
+    }
+    
+    updateButtonStates();
+  }
+
+  // 清空所有选择
+  function clearAllSelections() {
+    // 清除单元格选择
+    selectedCells.clear();
+    document.querySelectorAll('.cell-selected').forEach(el => {
+      el.classList.remove('cell-selected');
+    });
+    
+    // 清除行选择
+    selectedRows.clear();
+    document.querySelectorAll('.row-selected').forEach(el => {
+      el.classList.remove('row-selected');
+    });
+    
+    // 清除列选择
+    selectedCols.clear();
+    document.querySelectorAll('.col-selected').forEach(el => {
+      el.classList.remove('col-selected');
+    });
+    
+    // 禁用复制按钮
+    copySelectedBtn.disabled = true;
+  }
+
+  // 更新按钮状态
+  function updateButtonStates() {
+    const hasSelection = selectedCells.size > 0 || selectedRows.size > 0 || selectedCols.size > 0;
+    copySelectedBtn.disabled = !hasSelection;
+    
+    // 更新删除行按钮
+    if (selectedRows.size > 0) {
+      deleteRowBtn.disabled = false;
+      deleteRowBtn.classList.remove('bg-neutral-300', 'text-neutral-600', 'hover:bg-neutral-400');
+      deleteRowBtn.classList.add('bg-red-500', 'text-white', 'hover:bg-red-600');
+    } else {
+      deleteRowBtn.disabled = true;
+      deleteRowBtn.classList.remove('bg-red-500', 'text-white', 'hover:bg-red-600');
+      deleteRowBtn.classList.add('bg-neutral-300', 'text-neutral-600', 'hover:bg-neutral-400');
+    }
+    
+    // 更新删除列按钮
+    if (selectedCols.size > 0) {
+      deleteColBtn.disabled = false;
+      deleteColBtn.classList.remove('bg-neutral-300', 'text-neutral-600', 'hover:bg-neutral-400');
+      deleteColBtn.classList.add('bg-red-500', 'text-white', 'hover:bg-red-600');
+    } else {
+      deleteColBtn.disabled = true;
+      deleteColBtn.classList.remove('bg-red-500', 'text-white', 'hover:bg-red-600');
+      deleteColBtn.classList.add('bg-neutral-300', 'text-neutral-600', 'hover:bg-neutral-400');
+    }
+  }
+
+  // 复制选中内容
+  copySelectedBtn.addEventListener('click', () => {
+    let copyText = '';
+    
+    // 收集选中的内容
+    if (selectedRows.size > 0) {
+      // 复制选中的行
+      selectedRows.forEach(rowIndex => {
+        const rowData = [];
+        document.querySelectorAll(`tr[data-row="${rowIndex}"] td`).forEach(td => {
+          rowData.push(td.textContent || '');
+        });
+        copyText += rowData.join('\t') + '\n';
+      });
+    } else if (selectedCols.size > 0) {
+      // 复制选中的列
+      const colData = {};
+      selectedCols.forEach(colIndex => {
+        document.querySelectorAll(`td[data-col="${colIndex}"]`).forEach((td, idx) => {
+          if (!colData[idx]) colData[idx] = [];
+          colData[idx].push(td.textContent || '');
+        });
+      });
+      
+      // 转换为行格式
+      Object.values(colData).forEach(row => {
+        copyText += row.join('\t') + '\n';
+      });
+    } else if (selectedCells.size > 0) {
+      // 复制选中的单元格
+      const cellData = Array.from(selectedCells).map(key => {
+        const [row, col] = key.split('-');
+        const td = document.querySelector(`td[data-row="${row}"][data-col="${col}"]`);
+        return td ? td.textContent || '' : '';
+      });
+      copyText = cellData.join('\t');
+    }
+    
+    // 复制到剪贴板
+    navigator.clipboard.writeText(copyText.trim())
+      .then(() => {
+        // 显示复制成功提示
+        copyToast.classList.add('show');
+        setTimeout(() => {
+          copyToast.classList.remove('show');
+        }, 2000);
+      })
+      .catch(err => {
+        alert('复制失败: ' + err.message);
+      });
+  });
+  
+  // 删除选中的行
+  function deleteSelectedRows() {
+    if (selectedRows.size === 0) return;
+    
+    // 获取选中行的索引并排序（从大到小删除，避免索引混乱）
+    const sortedRowIndices = Array.from(selectedRows).sort((a, b) => b - a);
+    
+    // 更新parsedData（直接操作parsedData，不依赖局部变量dataRows）
+    sortedRowIndices.forEach(rowIndex => {
+      if (parsedData[rowIndex] !== undefined) {
+        parsedData.splice(rowIndex, 1);
+      }
+    });
+    
+    // 重新渲染表格
+    displayResults(parsedData, { name: originalFileName, size: 0 });
+  }
+  
+  // 删除选中的列
+  function deleteSelectedCols() {
+    if (selectedCols.size === 0) return;
+    
+    // 获取选中列的索引并排序（从大到小删除，避免索引混乱）
+    const sortedColIndices = Array.from(selectedCols).sort((a, b) => b - a);
+    
+    // 更新表头
+    sortedColIndices.forEach(colIndex => {
+      parsedData[0].splice(colIndex, 1);
+    });
+    
+    // 更新数据行
+    for (let i = 1; i < parsedData.length; i++) {
+      sortedColIndices.forEach(colIndex => {
+        if (parsedData[i][colIndex] !== undefined) {
+          parsedData[i].splice(colIndex, 1);
+        }
+      });
+    }
+    
+    // 重新渲染表格
+    displayResults(parsedData, { name: originalFileName, size: 0 });
+  }
+  
+  // 删除行按钮事件
+  deleteRowBtn.addEventListener('click', () => {
+    if (selectedRows.size === 0) return;
+    if (confirm(`确定要删除选中的 ${selectedRows.size} 行吗？`)) {
+      deleteSelectedRows();
+    }
+  });
+  
+  // 删除列按钮事件
+  deleteColBtn.addEventListener('click', () => {
+    if (selectedCols.size === 0) return;
+    if (confirm(`确定要删除选中的 ${selectedCols.size} 列吗？`)) {
+      deleteSelectedCols();
+    }
+  });
+  
+  // 增加行函数
+  function addRow() {
+    if (!parsedData) return;
+    
+    // 获取当前表格的列数
+    const colCount = parsedData[0] ? parsedData[0].length : 0;
+    
+    // 创建新行，填充空字符串
+    const newRow = Array(colCount).fill('');
+    
+    // 添加到parsedData末尾
+    parsedData.push(newRow);
+    
+    // 重新渲染表格
+    displayResults(parsedData, { name: originalFileName, size: 0 });
+    
+    // 滚动到底部
+    setTimeout(() => {
+      const tableContainer = document.querySelector('#resultTable').parentElement;
+      tableContainer.scrollTop = tableContainer.scrollHeight;
+    }, 100);
+  }
+  
+  // 增加行按钮事件
+  addRowBtn.addEventListener('click', () => {
+    addRow();
+  });
+  
+  // 返回顶部功能
+  function initBackToTop() {
+    // 获取正确的滚动容器
+    const tableContainer = document.querySelector('#resultTable').parentElement;
+    
+    function checkScroll() {
+      if (tableContainer.scrollTop > 300) {
+        backToTopBtn.classList.remove('opacity-0', 'invisible');
+        backToTopBtn.classList.add('opacity-100', 'visible');
+      } else {
+        backToTopBtn.classList.remove('opacity-100', 'visible');
+        backToTopBtn.classList.add('opacity-0', 'invisible');
+      }
+    }
+    
+    // 点击返回顶部 - 使用更可靠的事件绑定
+    backToTopBtn.onclick = function() {
+      tableContainer.scrollTop = 0;
+    };
+    
+    // 监听滚动事件
+    tableContainer.addEventListener('scroll', checkScroll);
+    
+    // 初始检查
+    checkScroll();
+  }
+  
+  // 初始化返回顶部按钮
+  document.addEventListener('DOMContentLoaded', () => {
+    initBackToTop();
+  });
+
+  // === 工具函数 ===
+  // 显示/隐藏加载状态
+  function showLoading() {
+    loadingOverlay.classList.remove('hidden');
+  }
+
+  function hideLoading() {
+    loadingOverlay.classList.add('hidden');
+  }
+
+  // 显示空状态
+  function showEmptyState() {
+    resultArea.classList.add('hidden');
+    emptyState.classList.remove('hidden');
+    // 清空选择状态
+    clearAllSelections();
+  }
+
+  // 清空按钮事件
+  clearBtn.addEventListener('click', () => {
+    fileInput.value = '';
+    resultArea.classList.add('hidden');
+    emptyState.classList.remove('hidden');
+    parsedData = null;
+    originalFileName = '';
+    // 清空表格内容
+    tableHeader.innerHTML = '';
+    tableBody.innerHTML = '';
+    // 清空选择状态
+    clearAllSelections();
+  });
+
+  // 下载CSV按钮事件
+  downloadBtn.addEventListener('click', () => {
+    if (!parsedData) return;
+    
+    try {
+      // 创建工作簿 - 确保文本格式导出
+      const ws = XLSX.utils.aoa_to_sheet(parsedData);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+      
+      // 下载文件
+      const fileName = originalFileName.replace(/\.(csv|xls|xlsx)$/i, '.csv');
+      XLSX.writeFile(wb, fileName);
+    } catch (error) {
+      alert('导出失败: ' + error.message);
+    }
+  });
+</script>
+</html>
